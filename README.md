@@ -119,8 +119,9 @@ npx @beprajwal/visual-diff install github-actions   # writes .github/workflows/v
 
 That is the whole setup. The pull-request workflow replays each flow at the merge-base and at the
 head, diffs them, and uploads the evidence. Flows with no changes above the configured thresholds
-share one compact text comment with report links and no screenshots. Changed or incomplete flows
-keep their own reports; comments update in place on every push. The check stays **green**:
+share one compact text comment with report links and no screenshots — a flow whose only edits are
+to its own spec included, since a removed step or a dropped viewport changes no pixel. Changed or
+incomplete flows keep their own reports; comments update in place on every push. The check stays **green**:
 findings are reported, not enforced, until you set
 `fail-on: high` or `fail-on: any` in the workflow.
 
@@ -133,7 +134,7 @@ the CLI release associated with its tag.
 ```yaml
 - uses: beprajwal/visual-diff@v0
   with:
-    flows: checkout search       # default: every flow in .visual-diff/flows
+    flows: checkout search       # default: every flow in .visual-diff/flows, or those the change reaches
     fail-on: none                # none | high | any
     baseline: auto               # auto | cache | replay
     publish-branch: ''           # set it to embed screenshots in the comment
@@ -142,6 +143,51 @@ the CLI release associated with its tag.
     app-id: ''                   # with app-private-key: the comment is posted as your "Visual Diff" GitHub App
     cli: ''                      # e.g. `npx vdiff` to use the version pinned in package.json
 ```
+
+### Only the flows a change reaches
+
+A pull request that touches one page does not need every flow replayed on both sides. Tell
+`vdiff select` how the app is laid out and the action replays only the flows the change reaches:
+
+```yaml
+# .visual-diff/config.yaml
+select:
+  sources: [src]                                 # the directories that make up the import graph
+  pages: { router: next-pages, dir: src/pages }  # how a page file names its route
+  aliases: { "@/": src/ }                        # import prefixes, as tsconfig paths spell them
+  all: [src/styles/**, src/pages/_app.tsx]       # a change here replays every flow
+```
+
+The selector walks the import graph from each changed file up to the pages that import it, and
+picks the flows whose `goto` and `readyOn` routes hit those pages. A changed or new flow always
+replays; a changed scenario, or a fixture a flow uploads, replays the flows that use it. A barrel
+re-export binds a name to the module exporting it rather than to everything the barrel touches, and
+an `import type` binds nothing, so the graph stays narrow where it matters. A surface the graph
+cannot see from a route — a page reached by clicking, a component swapped in behind a feature flag —
+is declared on the flow with `covers:`, globs of the source it stands for. A file whose users name
+it rather than import it, such as a translation namespace loaded through an index that imports
+every namespace, gets a `named:` rule so the walk starts from the files mentioning the name.
+
+A file every page imports but whose edits are about a few names — a feature-flag map, a
+stylesheet of component classes — gets a `registries:` rule. The selector reads the lines the
+change touched, takes the names on them, and replays the flows whose pages mention those names:
+
+```yaml
+  registries:
+    - files: src/flags.ts
+      keys: "([A-Z][A-Z0-9_]+):\\s*'([a-z0-9-]+)'"   # each capture on a changed line is a name
+    - files: src/styles/**.css
+      css: true                                     # classes of the rules the lines sit in
+```
+
+A changed line the rule cannot name — new code in the flag file, a rule for `body` — handles the
+file whole, as before.
+
+When nothing is reached the job replays nothing, and the step summary lists the changed source no
+flow covers. The `visual-diff: all` label on a pull request replays every flow; so does a project
+with no `select:` section, a change to the workflow, a change to a config.yaml section a replay
+reads (anything but `select` and `app`), and a selector that fails.
+`vdiff select --base main` answers the same question locally.
 
 ### The comment, signed
 
@@ -210,6 +256,11 @@ ANTHROPIC_API_KEY=… vdiff review checkout --context pr.md   # or OPENAI_API_KE
 vdiff comment checkout                                       # picks the stored review up automatically
 ```
 
+The review also says whether anyone needs to open the flow. When every change is one the pull
+request describes, and nothing failed, is new or looks wrong, the flow drops out of the full
+reports into the summary comment with the review's one-line reason. Anything the evidence cannot
+back keeps its full report.
+
 ### The report as a site
 
 `publish-branch` already pushes each pull request's `report.html` and images to a branch. Point
@@ -253,6 +304,26 @@ The action calls `vdiff run` without flags, so the same three are read from the 
 `VDIFF_BASE_URL`, `VDIFF_READY_ON`, `VDIFF_IGNORE_HTTPS_ERRORS=1`. Set them as job `env:` and every
 run in the job, base and head, uses them. `browser.ignoreHTTPSErrors: true` in `config.yaml` is the
 permanent form of the last one. Flag beats environment beats file.
+
+When the app is already deployed — a pull request's preview, a staging environment — add `--attach`
+(or `VDIFF_ATTACH=1`): nothing is installed or spawned, the run waits for `--ready-on` (or the base
+URL itself) and drives that origin. A historical replay then reads only its flow and scenario from
+git, so the base side of a diff can be a deployment of the base branch. Set `VDIFF_BASE_URL` per
+side to diff two deployments:
+
+```sh
+VDIFF_ATTACH=1 VDIFF_BASE_URL=https://staging.example.test/ vdiff run checkout --at main
+VDIFF_ATTACH=1 VDIFF_BASE_URL=https://pr-42.example.test/ vdiff run checkout
+```
+
+A deployed base can lack what the pull request adds, a new page or a surface switched off there.
+In the action, `base-failures: warn` keeps such a flow from failing the job: it is reported with
+whatever the base captured, and the head side still fails the job when it cannot capture.
+
+`concurrency: N` replays N flows at a time on each side, each line of output prefixed with its flow.
+Every flow runs even when one fails, and the step fails at the end if any did. Past 1, the app must
+be attached or started by an `app.dev` that takes the `$PORT` it is given, since N servers cannot
+share one port.
 
 A cold dev server is the other thing a runner has that a laptop does not: `next dev` compiles a
 route on its first hit, often past the replayer's 15-second per-action default. Give steps longer
@@ -311,19 +382,22 @@ steps:
     waitFor: "text=Payment"
 ```
 
-Three optional keys decide how a flow is run rather than what it does:
+Four optional keys decide how a flow is run rather than what it does:
 
 ```yaml
 scenario: checkout-empty   # the scenario serving this flow when none is named; --scenario wins
 readyOn: http://localhost:5173/cart   # what to wait for, overriding app.readyOn
 ci: false                  # keep this flow out of the CI action's automatic discovery
+covers: [src/flags/**]     # source this flow covers that its routes do not show (see below)
 ```
 
 `scenario` matters most to a `mode: mock` flow, whose only backend is the scenario's rules: declare
 the mode in one file and pass the scenario somewhere else, and a caller who forgets the second half
 gets a flow whose every request is aborted. Such a flow is also driven on loopback, so the job-wide
 `VDIFF_BASE_URL` / `VDIFF_READY_ON` a runner sets for the real server are not applied to it, and a
-blanket `--record` leaves it on `mock` rather than asking a flow with no HAR to produce one.
+blanket `--record` leaves it on `mock` rather than asking a flow with no HAR to produce one. Under
+`--attach` it drives the attached origin instead: the app's own requests go to that deployment,
+and everything else is still answered by the scenario or aborted.
 
 `baseUrl` and `readyOn` interpolate `${VAR}` as a `goto` does, so a flow can address both a
 deployment that serves the app under a base path and one that serves it at the root.
@@ -495,8 +569,8 @@ The storage-state file is what Playwright's `context.storageState({ path })` wri
 an existing Playwright auth setup project produces one already, and
 `npx playwright open --save-storage=.visual-diff/auth/state.json <url>` produces one by hand.
 `meta.json` records `authenticated: true` on runs that used it. Cookies are bound to a host, so a
-session captured against `app.lvh.me` needs the flow's `baseUrl` written as
-`http://app.lvh.me:$PORT` — spawn mode then reaches the dev server through that host rather than
+session captured against `app.example.test` needs the flow's `baseUrl` written as
+`http://app.example.test:$PORT` — spawn mode then reaches the dev server through that host rather than
 `127.0.0.1`.
 
 ## Development
@@ -524,15 +598,17 @@ The workspace is declared in `pnpm-workspace.yaml`, and it lists `fixtures/app` 
 is deliberately left out: the dogfood pipeline points `vdiff` at it as if it were a stranger's project
 and lets the tool install its dependencies, which is the code path every real consumer takes.
 
-Bump a version with `pnpm version <patch|minor|major>` (`npm version` behaves identically — both run
-the lifecycle script and commit the three files it touches) — the `version` lifecycle script runs
-`scripts/sync-version.mjs`, which is the only thing that should ever write `TOOL_VERSION` in
-`src/version.ts` and the `version` input default in `action.yml`. Editing `package.json` by hand
-skips it, and the release then fails on `src/version.test.ts` after publishing nothing.
+Releases are cut by release-please. Write commits as Conventional Commits (`feat(runner): …`,
+`fix(report): …`) and it keeps a `chore: release vX.Y.Z` pull request open with the next version
+and its CHANGELOG.md section. Merging that pull request tags the release, and
+`.github/workflows/release.yml` publishes it to npm, makes the drafted GitHub Release public and
+advances the matching major action tag (`v0`, `v1`, etc.). Prereleases and dry runs do not advance
+it, and rerunning an older release cannot move it backwards.
 
-Push the version tag to publish. After npm publication and the GitHub Release succeed, the
-workflow advances the matching major action tag (`v0`, `v1`, etc.). Prereleases and dry runs
-do not advance it, and rerunning an older release cannot move it backwards.
+The version lives in four places — `package.json`, `.release-please-manifest.json`, `TOOL_VERSION`
+in `src/version.ts` and the `version` input default in `action.yml` — and release-please writes all
+of them; the last two are found by their `x-release-please-version` comment. Do not edit them by
+hand: `src/version.test.ts` and `tests/packaging/action.test.ts` fail when they disagree.
 
 `build` empties `dist/` first. `tsc` only ever adds to its `outDir`, so without that step the
 compiled remains of a deleted module stay on disk and ship to every consumer — the published tree

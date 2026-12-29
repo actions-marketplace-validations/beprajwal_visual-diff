@@ -202,6 +202,8 @@ describe('parseArgs — the documented surface (spec §9)', () => {
               ? ['install', 'claude-code', '--json']
               : command === 'e2e'
                 ? ['e2e', '--from', 'trace', 'trace.zip', '--json']
+                : command === 'select'
+                  ? ['select', '--all', 'label', '--json']
                 : ['run', 'runs', 'diff', 'review', 'comment', 'export'].includes(command)
                   ? [command, 'checkout', '--json']
                   : [command, '--json'];
@@ -298,6 +300,15 @@ describe('parseArgs — the documented surface (spec §9)', () => {
       port: 4321,
       json: false,
     });
+  });
+
+  it('parses select, which needs something to look at', () => {
+    expect(ok(['select', '--base', 'main'])).toEqual({ kind: 'select', base: 'main', json: false });
+    expect(
+      ok(['select', '--changed', '-', '--all', 'label', '--summary', 'out.md', '--json']),
+    ).toEqual({ kind: 'select', changed: '-', all: 'label', summary: 'out.md', json: true });
+    expect(err(['select'])).toMatchObject({ code: 'missing-argument', exitCode: EXIT.CONFIG_ERROR });
+    expect(err(['select', 'extra'])).toMatchObject({ exitCode: EXIT.CONFIG_ERROR });
   });
 
   it('parses feedback --ack', () => {
@@ -907,6 +918,14 @@ describe('run — CI overrides (D41)', () => {
     expect('baseUrl' in plain).toBe(false);
     expect('readyOn' in plain).toBe(false);
     expect('ignoreHttpsErrors' in plain).toBe(false);
+  });
+
+  it('parses --attach, and leaves it absent otherwise', () => {
+    expect(ok(['run', 'checkout', '--attach', '--base-url', 'https://pr-42.example.test/'])).toMatchObject({
+      attach: true,
+      baseUrl: 'https://pr-42.example.test/',
+    });
+    expect('attach' in ok(['run', 'checkout'])).toBe(false);
   });
 });
 

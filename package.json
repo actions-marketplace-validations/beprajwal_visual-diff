@@ -1,6 +1,6 @@
 {
   "name": "@beprajwal/visual-diff",
-  "version": "0.21.0",
+  "version": "0.28.0",
   "description": "Replay an agent-authored UI workflow across revisions, diff the results visually and semantically, and review them in a live local report.",
   "license": "MIT",
   "repository": {
@@ -57,8 +57,7 @@
     "test:slow": "vitest run --config tests/slow/vitest.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "tsc -p tsconfig.test.json --noEmit",
-    "prepack": "pnpm run build",
-    "version": "node scripts/sync-version.mjs && git add src/version.ts action.yml"
+    "prepack": "pnpm run build"
   },
   "keywords": [
     "visual-diff",

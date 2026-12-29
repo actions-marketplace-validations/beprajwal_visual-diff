@@ -156,6 +156,13 @@ export interface FlowSpec {
    * locally and in CI, so this excuses a flow from the default set rather than disabling it.
    */
   ci?: boolean;
+  /**
+   * Globs, relative to the project root, of source the flow covers beyond what its routes say
+   * (selection spec D59). The selector reaches a flow through the pages its `goto` and `readyOn`
+   * name; a surface reached by clicking, or swapped in behind a feature flag, is invisible that way
+   * and is declared here instead. A pull request touching a matching file replays this flow.
+   */
+  covers?: string[];
   steps: Step[];
 }
 
@@ -226,6 +233,12 @@ export interface RuleMatch {
    * `(method, url)` within a run (mocking spec §5, §11). Below 1 is a validation error (§8).
    */
   nth?: number;
+  /**
+   * Id of another rule in the scenario. This rule applies only once that one has matched a request
+   * in the viewport: state a sequence ("reads after the save return the saved row") by the event it
+   * hangs on, where `nth` would count requests and so depend on how many the build happens to make.
+   */
+  after?: string;
 }
 
 /** A binary `respond.body`, distinguished from a JSON body by the `base64` key (mocking spec §5). */
@@ -478,6 +491,72 @@ export interface BrowserConfig {
   mask?: boolean;
 }
 
+/**
+ * A file whose users name it rather than import it (selection spec D61): a translation namespace
+ * read through `t('key', { ns: 'checkout' })` while an index imports every namespace at once, a
+ * component registry resolved by string. The import graph would carry such a change to every page;
+ * the rule seeds the walk from the files that mention the name instead.
+ */
+export interface SelectNamedRule {
+  /** Regular expression over the repo-relative path. Its first capture group is the name. */
+  files: string;
+  /** Regular expression over source text, with `$1` standing for the captured name. */
+  mentioned: string;
+  /** Regular expression over paths that never seed the walk: the index that imports them all. */
+  except?: string;
+}
+
+/**
+ * `select:` — what `vdiff select` needs to know about the app to walk from a changed file to the
+ * flows that render it (selection spec §3). Absent, every flow replays on every pull request.
+ */
+export interface SelectConfig {
+  /** Directories, relative to the project root, whose files make up the import graph. */
+  sources: string[];
+  pages: {
+    /** The convention that turns a page file into a route. */
+    router: 'next-pages';
+    /** The pages directory, relative to the project root. */
+    dir: string;
+    /** A prefix the app is served under that the flows' routes carry and the pages do not. */
+    basePath?: string;
+  };
+  /**
+   * Import prefixes to repo-relative paths, as `tsconfig` `paths` would spell them: a key ending
+   * in `/` rewrites the prefix, any other key names one module.
+   */
+  aliases: Record<string, string>;
+  /** Globs of files no page renders: tests, stories. A change to one selects nothing. */
+  ignore: string[];
+  /** Globs whose change replays every flow: global styles, the app shell, the build config. */
+  all: string[];
+  named: SelectNamedRule[];
+  registries: SelectRegistryRule[];
+}
+
+/**
+ * A file that lists names other files use — a feature-flag map, a route table, an icon set
+ * (selection spec D65). Read whole, it is imported by nearly every page, so any edit to it would
+ * replay nearly every flow. Read by its changed lines, an edit adds, renames or removes a few
+ * names, and only the files mentioning those names are affected.
+ */
+export interface SelectRegistryRule {
+  /** Glob over the repo-relative path. */
+  files: string;
+  /**
+   * Regular expression over one changed line. Every non-empty capture group of every match is a
+   * name. A changed line that is neither blank, a comment, nor matched means the edit is to the
+   * file's code rather than its list, and the file is walked as usual. Absent for `css: true`.
+   */
+  keys?: string;
+  /**
+   * A stylesheet: the names are the classes of the rules the changed lines sit in, and of any
+   * selector a changed line writes. A change under a rule with no class — `body`, `:root`, `h1` —
+   * styles every page, and the file is handled as usual (D66).
+   */
+  css?: boolean;
+}
+
 export interface Config {
   /** Absolute path to the project root (the directory containing .visual-diff). */
   root: string;
@@ -491,6 +570,7 @@ export interface Config {
   diff: DiffConfig;
   network: NetworkConfigFile;
   retention: RetentionConfig;
+  select?: SelectConfig;
 }
 
 /* ------------------------------------------------------------------ runs (§6, §7) */
@@ -1169,6 +1249,13 @@ export interface Review {
    * saw nothing to raise — and the comment then says so, because silence is not the same as "fine".
    */
   concerns: string[];
+  /**
+   * Whether a person needs to look at this flow on the pull request (D68). `needed: false` asks
+   * for the one-line summary instead of the full report; the comment honours it only when the
+   * measured evidence agrees — nothing failed, missing or flagged — so the model can quiet a
+   * comment but never hide a failure. Absent on reviews written before the field existed.
+   */
+  attention?: { needed: boolean; reason: string };
   /** How much the model was shown: how many (step, viewport) cells and how many images. */
   evidence: { cells: number; images: number; contextProvided: boolean };
 }
@@ -1431,6 +1518,13 @@ export interface RunOptions {
   readyOn?: string;
   /** Overrides `browser.ignoreHTTPSErrors` for this run. */
   ignoreHTTPSErrors?: boolean;
+  /**
+   * The app is already served at `baseUrl` — a deployed build, say — so nothing is installed or
+   * spawned, a historical replay reads only its flow and scenario from git, and every flow drives
+   * that origin, `mode: mock` included, whose rules still answer everything but the app's own
+   * requests.
+   */
+  attach?: boolean;
   /** Overrides `app.stepTimeoutMs` for this run — the per-action timeout inside a step. */
   stepTimeoutMs?: number;
   /** Write an unscrubbed HAR. Requires an explicit flag (spec §6). */
@@ -1581,6 +1675,16 @@ export const DEFAULTS = {
   alwaysRedactHeaders: ['authorization', 'cookie', 'set-cookie'] as string[],
   /** Concurrent viewport replays (spec §7). */
   viewportConcurrency: 2,
+  select: {
+    /** Files no page renders. A change here selects nothing and is not reported as uncovered. */
+    ignore: [
+      '**/__tests__/**',
+      '**/*.test.*',
+      '**/*.spec.*',
+      '**/*.stories.*',
+      '**/*.fixtures.*',
+    ] as string[],
+  },
   /** Server log lines retained on a readiness failure (spec §10). */
   serverLogTailLines: 50,
 } as const;

@@ -22,6 +22,7 @@ import type {
   ValidationIssue,
   ViewportId,
 } from '../types.js';
+import type { FlowSelection } from '../select/index.js';
 import type {
   FileOutcome,
   HarnessTargets,
@@ -147,6 +148,10 @@ export interface CommentData {
   flow: string;
   /** Complete comparison with no changes above tolerance, suitable for a grouped CI summary. */
   unchanged: boolean;
+  /** The review said nobody needs to look, and the evidence agreed (D68). Grouped like `unchanged`. */
+  quiet: boolean;
+  /** The review's one-clause reason, when `quiet`. */
+  quietReason?: string;
   pair: PairRef;
   markdown: string;
   /** The HTML comment an upserting transport searches for (D33). Always the first line of `markdown`. */
@@ -374,6 +379,14 @@ export interface InstallBrowserData {
   installed: boolean;
   /** The command that was executed, for reproducibility in a log. */
   command: string;
+}
+
+/** `vdiff select` — the selection, plus what it was computed from. */
+export interface SelectData extends FlowSelection {
+  /** The merge-base the changes were taken against, when `--base` named one. */
+  base?: string;
+  /** The changed files the selection saw, after `--changed` and `--base` were combined. */
+  changed: string[];
 }
 
 /** `vdiff --help` / `vdiff help` */

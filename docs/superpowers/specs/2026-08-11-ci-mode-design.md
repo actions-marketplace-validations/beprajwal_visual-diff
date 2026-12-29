@@ -534,3 +534,28 @@ with `publish-branch` set and `pages-url` empty the action asks for the site and
 the site deploys from the publish branch. Anything else (no site, a site on another branch or built
 by a workflow, a token without `pages: read`) leaves the comment linking the artifact and says why in
 the log; nothing fails. `pages-url` stays as the override for a custom domain or an unreadable site.
+
+**D64 — "Unchanged" is measured on the cells both sides captured; the flow's own edits do not
+count.** A pull request that drops a viewport from a flow, removes a step or changes a selector
+left every comparable screenshot pixel-identical, yet the comment carried a full report because
+the summary counted a removed step, a spec-changed step and a capture missing on the head. Those
+are edits to the flow, not to the page. The compact line now stands whenever every cell that
+exists on both sides is pixel-identical with no findings and nothing failed or was blocked, and it
+names the edits: "Flow edits only: 1 step removed, 2 viewport captures dropped". New evidence with
+nothing to compare against still gets the report — an added step, a viewport only the head has —
+because there is a picture nobody has seen. A warning on the diff and a model's capture-readiness
+note no longer hold the report open on their own: the first is on the report page, the second is a
+judgement about cells the numbers already call identical.
+
+**D68 — The review can settle a flow; the evidence decides whether it is settled.** A flow whose
+only changes are the ones the pull request describes still got the full report — picture, review,
+steps — and on a pull request replaying twenty flows that buries the one comment that matters. The
+review now ends with `attention: { needed, reason }`: `needed: false` when every change is expected
+from the description or is capture noise and nothing is a concern. The comment honours it only when
+the measured evidence agrees: the review is current for this diff, every change it lists is
+`expected`, it raises no concern, there is no capture-readiness note or notice, nothing failed, was
+blocked or was added, no cell exists on the head alone, and the gate did not trip. Then the comment
+is one line naming the reason, and the action lists it under the unchanged flows in the summary
+comment ("Reviewed, nothing needs attention"). A model can quiet a comment; it can never hide a
+failure, a picture nobody has seen, or a change it could not account for. A review without the
+field — older, or from a provider that dropped it — quiets nothing.

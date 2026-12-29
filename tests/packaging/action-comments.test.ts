@@ -15,11 +15,13 @@ const marker = (flow: string) => `<!-- vdiff:${flow}:pr -->`;
 const summaryMarker = '<!-- vdiff:unchanged-flows:agent,data-table -->';
 const previous = (id: number, body: string, login = 'visual-diff[bot]'): PostedComment => ({ id, body, user: { login } });
 
-async function post(flows: Record<string, boolean | undefined>, existing: PostedComment[] = []) {
+async function post(flows: Record<string, boolean | { quiet: string } | undefined>, existing: PostedComment[] = []) {
   const files = new Map<string, string>();
-  for (const [flow, unchanged] of Object.entries(flows)) {
+  for (const [flow, state] of Object.entries(flows)) {
     files.set(`/bundle/${flow}/comment.md`, `${marker(flow)}\n${flow} report`);
-    if (unchanged !== undefined) files.set(`/bundle/${flow}/comment.json`, JSON.stringify({ data: { unchanged } }));
+    if (state === undefined) continue;
+    const data = typeof state === 'boolean' ? { unchanged: state } : { unchanged: false, quiet: true, quietReason: state.quiet };
+    files.set(`/bundle/${flow}/comment.json`, JSON.stringify({ data }));
   }
   const issues = {
     listComments: vi.fn(),
@@ -37,7 +39,7 @@ async function post(flows: Record<string, boolean | undefined>, existing: Posted
       },
     },
     github: { paginate: async () => existing, rest: { issues } },
-    context: { payload: { pull_request: { number: 4584 } }, repo: { owner: 'krane-tech', repo: 'apps' } },
+    context: { payload: { pull_request: { number: 4584 } }, repo: { owner: 'acme', repo: 'storefront' } },
     process: { env: { FLOWS: Object.keys(flows).join(' '), BUNDLE_ROOT: '/bundle', APP_SLUG: 'visual-diff', REPORT_BASE: 'https://example.test/reports' } },
     core: { info: vi.fn(), warning: vi.fn() },
   });
@@ -45,6 +47,17 @@ async function post(flows: Record<string, boolean | undefined>, existing: Posted
 }
 
 describe('CI comment publishing', () => {
+  it('lists flows the review settled under the unchanged ones, each with its reason (D68)', async () => {
+    const issues = await post({ agent: true, 'data-table': { quiet: 'the column the description adds' } });
+    expect(issues.createComment).toHaveBeenCalledTimes(1);
+    expect(issues.createComment).toHaveBeenCalledWith(expect.objectContaining({
+      body:
+        `${summaryMarker}\n**Visual Diff:** No visual changes above configured thresholds in 1 flow: [agent](https://example.test/reports/agent/report.html).\n\n` +
+        '**Visual Diff:** Reviewed, nothing needs attention in 1 flow:\n' +
+        '- [data-table](https://example.test/reports/data-table/report.html): the column the description adds\n',
+    }));
+  });
+
   it('posts one small text comment for all unchanged flows', async () => {
     const issues = await post({ agent: true, 'data-table': true });
     expect(issues.createComment).toHaveBeenCalledTimes(1);
@@ -62,8 +75,8 @@ describe('CI comment publishing', () => {
     ]);
     expect(issues.createComment).toHaveBeenCalledTimes(1);
     expect(issues.deleteComment.mock.calls).toEqual([
-      [{ owner: 'krane-tech', repo: 'apps', comment_id: 1 }],
-      [{ owner: 'krane-tech', repo: 'apps', comment_id: 2 }],
+      [{ owner: 'acme', repo: 'storefront', comment_id: 1 }],
+      [{ owner: 'acme', repo: 'storefront', comment_id: 2 }],
     ]);
   });
 
@@ -86,7 +99,7 @@ describe('CI comment publishing', () => {
   it('removes the obsolete clean summary when every flow has changes', async () => {
     const issues = await post({ agent: false, 'data-table': false }, [previous(5, `${summaryMarker}\nPreviously clean`)]);
     expect(issues.createComment).toHaveBeenCalledTimes(2);
-    expect(issues.deleteComment).toHaveBeenCalledWith({ owner: 'krane-tech', repo: 'apps', comment_id: 5 });
+    expect(issues.deleteComment).toHaveBeenCalledWith({ owner: 'acme', repo: 'storefront', comment_id: 5 });
   });
 
   it('keeps the normal report when an older CLI provides no unchanged verdict', async () => {
@@ -96,7 +109,7 @@ describe('CI comment publishing', () => {
 
   it('preserves the configured bot identity when replacing an existing summary', async () => {
     const issues = await post({ agent: true, 'data-table': true }, [previous(5, `${summaryMarker}\nOld identity`, 'github-actions[bot]')]);
-    expect(issues.deleteComment).toHaveBeenCalledWith({ owner: 'krane-tech', repo: 'apps', comment_id: 5 });
+    expect(issues.deleteComment).toHaveBeenCalledWith({ owner: 'acme', repo: 'storefront', comment_id: 5 });
     expect(issues.createComment).toHaveBeenCalledTimes(1);
     expect(issues.updateComment).not.toHaveBeenCalled();
   });
